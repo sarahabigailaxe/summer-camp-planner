@@ -6,7 +6,9 @@ import streamlit as st
 
 LOCAL_SCHEMA = """
 create table if not exists camp_camps (id integer primary key, name text not null,
-  details text not null default '', link text not null default '');
+  details text not null default '', link text not null default '',
+  registration_opens text, hours text not null default '', ages text not null default '',
+  location text not null default '');
 create table if not exists camp_sessions (id integer primary key,
   camp_id integer not null references camp_camps(id) on delete cascade,
   start_date text not null, end_date text not null);

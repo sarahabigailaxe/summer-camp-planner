@@ -3,7 +3,11 @@ create table camp_camps (
   id bigint generated always as identity primary key,
   name text not null check (length(name) between 1 and 200),
   details text not null default '' check (length(details) <= 5000),
-  link text not null default '' check (link = '' or link ~* '^https?://')
+  link text not null default '' check (link = '' or link ~* '^https?://'),
+  registration_opens date,
+  hours text not null default '' check (length(hours) <= 200),
+  ages text not null default '' check (length(ages) <= 200),
+  location text not null default '' check (length(location) <= 200)
 );
 create table camp_sessions (
   id bigint generated always as identity primary key,

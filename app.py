@@ -82,6 +82,17 @@ def date_label(s):
     return f"{a:%b} {a.day} to {b:%b} {b.day}" if a.month != b.month else f"{a:%b} {a.day} to {b.day}"
 
 
+def camp_facts(camp):
+    """The standalone fields that are filled in, as (label, text) pairs."""
+    opens = camp["registration_opens"]
+    if opens:
+        d = date.fromisoformat(opens)
+        opens = f"{d:%a, %b} {d.day}, {d.year}"
+    facts = [("Registration opens", opens), ("Ages", camp["ages"]),
+             ("Hours", camp["hours"]), ("Location", camp["location"])]
+    return [(label, text) for label, text in facts if text]
+
+
 def plain(text):
     """Escape typed-in text so Markdown shows it exactly as entered."""
     return "".join("\\" + c if c in r"\`*_{}[]()#+-.!|<>$:~" else c for c in text)
@@ -118,9 +129,22 @@ def camp_form(prefix, camp=None):
     rows = st.session_state[rows_key]
 
     name = st.text_input("Camp name", camp["name"] if camp else "", max_chars=200, key=f"{prefix}_name")
+    left, right = st.columns(2)
+    location = left.text_input("Location", camp["location"] if camp else "", max_chars=200,
+                               key=f"{prefix}_location")
+    ages = right.text_input("Age range", camp["ages"] if camp else "", max_chars=200,
+                            key=f"{prefix}_ages", placeholder="6 to 10, or grades K to 5")
+    hours = left.text_input("Hours", camp["hours"] if camp else "", max_chars=200,
+                            key=f"{prefix}_hours", placeholder="9am to 3pm")
+    # Set through session state, with value=None, so a saved date can still be cleared.
+    opens_key = f"{prefix}_opens"
+    if opens_key not in st.session_state:
+        saved = camp and camp["registration_opens"]
+        st.session_state[opens_key] = date.fromisoformat(saved) if saved else None
+    opens = right.date_input("Registration opens", None, format="MM/DD/YYYY", key=opens_key)
     details = st.text_area(
         "Details", camp["details"] if camp else "", max_chars=5000, key=f"{prefix}_details",
-        placeholder="Ages, cost, hours, location, when registration opens",
+        placeholder="Cost, what to bring, anything else worth knowing",
     )
     link = st.text_input("Sign-up link", camp["link"] if camp else "", key=f"{prefix}_link",
                          placeholder="https://")
@@ -171,7 +195,9 @@ def camp_form(prefix, camp=None):
             st.error(p)
         return False
 
-    record = {"name": name.strip(), "details": details.strip(), "link": url}
+    record = {"name": name.strip(), "details": details.strip(), "link": url,
+              "location": location.strip(), "ages": ages.strip(), "hours": hours.strip(),
+              "registration_opens": opens.isoformat() if opens else None}
     if camp:
         camp_id = camp["id"]
         store.update("camp_camps", camp_id, record)
@@ -206,7 +232,6 @@ def save_roster(sid, before, key):
     changed()
 
 
-@st.dialog("Camp details", width="medium", on_dismiss="rerun")
 def camp_dialog(camp_id):
     camp = camps[camp_id]
     prefix = f"edit{camp_id}"
@@ -220,7 +245,8 @@ def camp_dialog(camp_id):
             st.rerun(scope="fragment")
         return
 
-    st.subheader(plain(camp["name"]))
+    if facts := camp_facts(camp):
+        st.markdown("  \n".join(f"**{label}:** {plain(text)}" for label, text in facts))
     if camp["details"]:
         st.text(camp["details"])
     if camp["link"]:
@@ -288,6 +314,8 @@ with tab_camps:
         with st.container(border=True):
             left, right = st.columns([4, 1], vertical_alignment="center")
             left.markdown(f"**{plain(camp['name'])}**")
+            if facts := camp_facts(camp):
+                left.caption("  \n".join(f"{label}: {plain(text)}" for label, text in facts))
             for s in by_camp[cid]:
                 left.text(f"{date_label(s)}: {kid_names(s['id']) or 'no kids yet'}")
             if right.button("View and add kids", key=f"open_{cid}", width="stretch"):
@@ -344,4 +372,5 @@ with tab_add:
 
 if open_camp in camps:
     st.session_state.editing = None
-    camp_dialog(open_camp)
+    title = plain(camps[open_camp]["name"])
+    st.dialog(title, width="medium", on_dismiss="rerun")(camp_dialog)(open_camp)
