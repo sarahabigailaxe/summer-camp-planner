@@ -365,7 +365,12 @@ with tab_cal:
 with tab_camps:
     if not camps:
         st.info("No camps yet. Use the Add a camp tab to enter the first one.")
-    for cid, camp in sorted(camps.items(), key=lambda item: registration(item[1])[0]):
+    listed = list(camps.items())  # already A to Z
+    if camps:
+        order = st.radio("Sort by", ["Registration date", "A to Z"], horizontal=True, key="camp_order")
+        if order == "Registration date":
+            listed.sort(key=lambda item: registration(item[1])[0])
+    for cid, camp in listed:
         with st.container(border=True):
             left, right = st.columns([4, 1], vertical_alignment="center")
             left.markdown(f"**{plain(camp['name'])}** &nbsp; {registration_badge(camp)}")
