@@ -12,8 +12,11 @@ create table if not exists camp_camps (id integer primary key, name text not nul
 create table if not exists camp_sessions (id integer primary key,
   camp_id integer not null references camp_camps(id) on delete cascade,
   start_date text not null, end_date text not null);
+create table if not exists camp_parents (id integer primary key,
+  name text not null collate nocase unique, password_hash text not null);
 create table if not exists camp_kids (id integer primary key, name text not null,
-  family text not null, unique (name, family));
+  parent_id integer not null references camp_parents(id) on delete cascade,
+  unique (parent_id, name));
 create table if not exists camp_signups (
   session_id integer not null references camp_sessions(id) on delete cascade,
   kid_id integer not null references camp_kids(id) on delete cascade,

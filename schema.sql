@@ -16,11 +16,17 @@ create table camp_sessions (
   end_date date not null check (end_date >= start_date)
 );
 create index on camp_sessions (camp_id);
+create table camp_parents (
+  id bigint generated always as identity primary key,
+  name text not null check (length(name) between 1 and 80),
+  password_hash text not null
+);
+create unique index camp_parents_name_key on camp_parents (lower(name));
 create table camp_kids (
   id bigint generated always as identity primary key,
   name text not null check (length(name) between 1 and 80),
-  family text not null check (length(family) between 1 and 80),
-  unique (name, family)
+  parent_id bigint not null references camp_parents(id) on delete cascade,
+  unique (parent_id, name)
 );
 create table camp_signups (
   session_id bigint not null references camp_sessions(id) on delete cascade,
@@ -29,10 +35,10 @@ create table camp_signups (
 );
 create index on camp_signups (kid_id);
 
--- The planner is deliberately open: anyone with the app can read and edit these
--- four tables. The publishable key gains nothing on any other table.
+-- app.py enforces who can change what. Anyone holding the key could bypass that,
+-- so keep the key in Streamlit secrets and out of the repository.
 do $$ declare t text; begin
-  foreach t in array array['camp_camps','camp_sessions','camp_kids','camp_signups'] loop
+  foreach t in array array['camp_camps','camp_sessions','camp_parents','camp_kids','camp_signups'] loop
     execute format('alter table %I enable row level security', t);
     execute format('create policy "open planner" on %I for all to anon using (true) with check (true)', t);
     execute format('grant select, insert, update, delete on %I to anon', t);

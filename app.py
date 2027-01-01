@@ -1,4 +1,3 @@
-import hmac
 from collections import defaultdict
 from datetime import date, timedelta
 from urllib.parse import urlparse
@@ -6,6 +5,7 @@ from urllib.parse import urlparse
 import pandas as pd
 import streamlit as st
 
+from accounts import MIN_PASSWORD, account_menu, make_hash, sign_in_page
 from calendar_view import camp_calendar
 from store import get_store
 
@@ -13,34 +13,16 @@ st.set_page_config(page_title="Summer Camp Planner", page_icon=":material/campin
 st.html("<style>.stMainBlockContainer{padding-top:3rem;max-width:1200px}</style>")
 
 
-def passcode_ok():
-    try:
-        code = st.secrets.get("passcode")
-    except FileNotFoundError:
-        code = None
-    if not code or st.session_state.get("unlocked"):
-        return True
-    st.title("Summer Camp Planner")
-    with st.form("unlock"):
-        typed = st.text_input("Passcode", type="password")
-        if st.form_submit_button("Open planner", type="primary"):
-            if hmac.compare_digest(typed.encode(), str(code).encode()):
-                st.session_state.unlocked = True
-                st.rerun()
-            st.error("That passcode isn't right. Ask whoever sent you the link.")
-    return False
-
-
-if not passcode_ok():
-    st.stop()
-
 store = get_store()
+if "parent_id" not in st.session_state:
+    sign_in_page(store)
+    st.stop()
 
 
 # ---------- data ----------
 @st.cache_data(ttl=5, show_spinner=False)
 def load():
-    return {t: store.all(f"camp_{t}") for t in ("camps", "sessions", "kids", "signups")}
+    return {t: store.all(f"camp_{t}") for t in ("camps", "sessions", "parents", "kids", "signups")}
 
 
 def changed(message=None):
@@ -51,7 +33,21 @@ def changed(message=None):
 
 data = load()
 camps = {c["id"]: c for c in sorted(data["camps"], key=lambda c: c["name"].lower())}
-kids = {k["id"]: k for k in sorted(data["kids"], key=lambda k: (k["family"].lower(), k["name"].lower()))}
+parents = {p["id"]: p for p in sorted(data["parents"], key=lambda p: p["name"].lower())}
+if st.session_state.parent_id not in parents:  # just joined, or removed by the owner
+    load.clear()
+    data = load()
+    parents = {p["id"]: p for p in sorted(data["parents"], key=lambda p: p["name"].lower())}
+    if st.session_state.parent_id not in parents:
+        st.session_state.clear()
+        st.rerun()
+me = parents[st.session_state.parent_id]
+is_owner = st.session_state.get("owner", False)
+kids = {
+    k["id"]: {**k, "family": parents[k["parent_id"]]["name"]}
+    for k in sorted(data["kids"], key=lambda k: k["name"].lower()) if k["parent_id"] in parents
+}
+kids = dict(sorted(kids.items(), key=lambda item: item[1]["family"].lower()))
 sessions = {}
 by_camp = defaultdict(list)
 for s in sorted(data["sessions"], key=lambda s: (s["start_date"], s["end_date"])):
@@ -64,6 +60,21 @@ for kid_id in kids:
     for sid in sessions:
         if (sid, kid_id) in signed:
             roster[sid].append(kid_id)
+
+
+def can_manage(kid_id):
+    """Parents manage their own kids; the owner manages everyone's."""
+    return kid_id in kids and (is_owner or kids[kid_id]["parent_id"] == me["id"])
+
+
+def kid_name_problem(name, parent_id, kid_id=None):
+    name = name.strip()
+    if not name:
+        return "Enter a name."
+    if any(k["parent_id"] == parent_id and k["name"].lower() == name.lower() and k["id"] != kid_id
+           for k in kids.values()):
+        return f"{plain(name)} is already on the list."
+    return None
 
 
 def kid_label(kid_id):
@@ -167,7 +178,8 @@ def camp_form(prefix, camp=None):
         picked.append((row, got))
         if len(got) == 2:
             previous = got
-        if len(rows) > 1 and right.button("", icon=":material/close:", key=f"{prefix}_x_{row}",
+        # Removing saved dates also drops kids from them, so only the owner can.
+        if len(rows) > 1 and (is_owner or not old) and right.button("", icon=":material/close:", key=f"{prefix}_x_{row}",
                                           help="Remove this session"):
             rows.remove(row)
             st.rerun(scope="fragment" if camp else "app")
@@ -225,6 +237,7 @@ def clear_form(prefix):
 # ---------- camp dialog ----------
 def save_roster(sid, before, key):
     now = set(st.session_state[key])
+    now, before = ({k for k in group if can_manage(k)} for group in (now, before))
     for kid_id in now - before:
         store.add_signup(sid, kid_id)
     for kid_id in before - now:
@@ -253,7 +266,8 @@ def camp_dialog(camp_id):
         st.link_button("Go to sign-up page", camp["link"], icon=":material/open_in_new:")
 
     st.markdown("**Who's interested?**")
-    if not kids:
+    mine = [k for k in kids if can_manage(k)]
+    if not mine:
         st.info("Add your kids in the Kids tab first, then come back to slot them in.")
     fresh = defaultdict(set)
     for x in load()["signups"]:
@@ -263,10 +277,12 @@ def camp_dialog(camp_id):
         # The key follows the saved roster, so a friend's change replaces a stale picker.
         key = f"roster_{s['id']}_{'-'.join(map(str, sorted(current)))}"
         st.multiselect(
-            date_label(s), list(kids), [k for k in kids if k in current], format_func=kid_label,
-            key=key, placeholder="Choose kids", disabled=not kids,
+            date_label(s), mine, [k for k in mine if k in current], format_func=kid_label,
+            key=key, placeholder="Choose kids" if is_owner else "Choose your kids", disabled=not mine,
             on_change=save_roster, args=(s["id"], current, key),
         )
+        if others := [kid_label(k) for k in kids if k in current and k not in mine]:
+            st.caption(f"Also interested: {plain(', '.join(others))}")
 
     st.divider()
     left, right = st.columns(2)
@@ -274,6 +290,8 @@ def camp_dialog(camp_id):
         st.session_state.editing = camp_id
         clear_form(prefix)
         st.rerun(scope="fragment")
+    if not is_owner:
+        return
     with right.popover("Delete camp", icon=":material/delete:", width="stretch"):
         st.write("This removes the camp and its kids list for everyone. It can't be undone.")
         if st.button("Delete for everyone", type="primary"):
@@ -283,7 +301,10 @@ def camp_dialog(camp_id):
 
 
 # ---------- page ----------
-st.title("Summer Camp Planner")
+title, account = st.columns([4, 1], vertical_alignment="center")
+title.title("Summer Camp Planner")
+with account:
+    account_menu(me)
 if not store.shared:
     st.warning("Practice mode: entries are saved only on this computer until the shared database is connected.")
 if msg := st.session_state.pop("toast", None):
@@ -323,21 +344,16 @@ with tab_camps:
 
 with tab_kids:
     with st.form("add_kid", clear_on_submit=True):
-        a, b, c = st.columns([2, 2, 1], vertical_alignment="bottom")
-        kid = a.text_input("Kid's first name or nickname", max_chars=80)
-        family = b.text_input("Parent's first name", max_chars=80)
-        if c.form_submit_button("Add kid", type="primary", width="stretch"):
-            kid, family = kid.strip(), family.strip()
-            taken = {(k["name"].lower(), k["family"].lower()) for k in kids.values()}
-            if not kid or not family:
-                st.error("Enter both the kid's name and the parent's name.")
-            elif (kid.lower(), family.lower()) in taken:
-                st.error(f"{plain(kid)} ({plain(family)}) is already on the list.")
+        a, b = st.columns([4, 1], vertical_alignment="bottom")
+        kid = a.text_input("Add your kid's first name or nickname", max_chars=80)
+        if b.form_submit_button("Add kid", type="primary", width="stretch"):
+            if problem := kid_name_problem(kid, me["id"]):
+                st.error(problem)
             else:
-                store.insert("camp_kids", {"name": kid, "family": family})
-                changed(f"Added {plain(kid)}")
+                store.insert("camp_kids", {"name": kid.strip(), "parent_id": me["id"]})
+                changed(f"Added {plain(kid.strip())}")
                 st.rerun()
-    st.caption("Anyone with the link can see these names, so skip last names.")
+    st.caption("Everyone in the group can see these names, so skip last names.")
 
     if kids and sessions:
         st.subheader("Who's where, week by week")
@@ -357,14 +373,48 @@ with tab_kids:
         cols = [f"{w:%b} {w.day}" + (f", {w.year}" if w.year != weeks[0].year else "") for w in weeks]
         st.dataframe(pd.DataFrame.from_dict(table, orient="index", columns=cols), width="stretch")
         st.caption("Each column is the week starting that Monday. Two camps in one box means the kid is in both that week.")
-    if kids:
-        with st.expander("Remove a kid"):
-            gone = st.selectbox("Kid", list(kids), format_func=kid_label, index=None,
-                                placeholder="Choose a kid")
-            if st.button("Remove from every camp", disabled=gone is None):
-                store.delete("camp_kids", id=gone)
-                changed(f"Removed {plain(kid_label(gone))}")
-                st.rerun()
+    mine = [k for k in kids if can_manage(k)]
+    if mine:
+        st.subheader("Change or remove kids" if is_owner else "Change or remove your kids")
+        kid_id = st.selectbox("Kid", mine, format_func=kid_label, index=None, placeholder="Choose a kid")
+        if kid_id is not None:
+            left, mid, right = st.columns([3, 1, 1], vertical_alignment="bottom")
+            renamed = left.text_input("Name", kids[kid_id]["name"], max_chars=80, key=f"rename_{kid_id}")
+            if mid.button("Save name", width="stretch"):
+                if problem := kid_name_problem(renamed, kids[kid_id]["parent_id"], kid_id):
+                    st.error(problem)
+                else:
+                    store.update("camp_kids", kid_id, {"name": renamed.strip()})
+                    changed(f"Saved {plain(renamed.strip())}")
+                    st.rerun()
+            with right.popover("Remove", width="stretch"):
+                st.write("This takes them out of every camp and can't be undone.")
+                if st.button("Remove kid", type="primary"):
+                    store.delete("camp_kids", id=kid_id)
+                    changed(f"Removed {plain(kid_label(kid_id))}")
+                    st.rerun()
+
+    if is_owner:
+        st.subheader("Friends")
+        who = st.selectbox("Friend", list(parents), format_func=lambda p: parents[p]["name"],
+                           index=None, placeholder="Choose a friend")
+        if who is not None:
+            left, mid, right = st.columns([3, 1, 1], vertical_alignment="bottom")
+            fresh_password = left.text_input("New password, if they forgot theirs", type="password",
+                                             key=f"reset_{who}")
+            if mid.button("Set password", width="stretch"):
+                if len(fresh_password) < MIN_PASSWORD:
+                    st.error(f"Use at least {MIN_PASSWORD} characters.")
+                else:
+                    store.update("camp_parents", who, {"password_hash": make_hash(fresh_password)})
+                    changed(f"New password set for {plain(parents[who]['name'])}")
+                    st.rerun()
+            with right.popover("Remove", width="stretch", disabled=who == me["id"]):
+                st.write("This removes the friend and all their kids. It can't be undone.")
+                if st.button("Remove friend", type="primary"):
+                    store.delete("camp_parents", id=who)
+                    changed(f"Removed {plain(parents[who]['name'])}")
+                    st.rerun()
 
 with tab_add:
     if camp_form("add"):
