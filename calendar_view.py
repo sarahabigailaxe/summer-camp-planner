@@ -1,4 +1,4 @@
-"""Month calendar with clickable camp bars. Names are set with textContent, never as HTML."""
+"""Monday-to-Friday month calendar with clickable camp bars. Names are set with textContent, never as HTML."""
 import streamlit as st
 
 CSS = """
@@ -10,7 +10,7 @@ button:focus-visible { outline:2px solid var(--st-primary-color); outline-offset
 .nav { border:1px solid #c9dad8; background:#fff; border-radius:8px; min-width:40px; height:40px; }
 .nav:hover { border-color:var(--st-primary-color); }
 .grid { border:1px solid #d5e2e0; border-radius:10px; overflow:hidden; }
-.week { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); position:relative;
+.week { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); position:relative;
   border-top:1px solid #d5e2e0; min-height:86px; padding-bottom:8px; align-content:start; row-gap:3px; }
 .head { min-height:0; padding:0; border-top:0; background:var(--st-secondary-background-color); }
 .head span { padding:7px 8px; font-size:.8rem; }
@@ -59,24 +59,25 @@ export default function ({ data, parentElement, setTriggerValue }) {
     root.append(bar);
 
     const grid = el('div', 'grid'), head = el('div', 'week head');
-    ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].forEach(d => head.append(el('span', '', d)));
+    ['Mon','Tue','Wed','Thu','Fri'].forEach(d => head.append(el('span', '', d)));
     grid.append(head);
     const now = new Date(), today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-    for (let w = first - new Date(first).getUTCDay()*DAY; w <= last; w += 7*DAY) {
-      const week = el('div', 'week'), end = w + 6*DAY;
-      for (let i = 0; i < 7; i++) {
+    for (let w = first - (new Date(first).getUTCDay()+6)%7*DAY; w <= last; w += 7*DAY) {
+      const week = el('div', 'week'), end = w + 4*DAY;
+      if (end < first) continue;  // the month starts on a weekend
+      for (let i = 0; i < 5; i++) {
         const t = w + i*DAY;
-        if (i) { const line = el('div', 'bg'); line.style.left = `${i*100/7}%`; week.append(line); }
+        if (i) { const line = el('div', 'bg'); line.style.left = `${i*100/5}%`; week.append(line); }
         const n = el('span', 'num' + (t < first || t > last ? ' out' : '') + (t === today ? ' today' : ''),
           new Date(t).getUTCDate());
         n.style.gridColumn = i+1; week.append(n);
       }
       const lanes = [];
       events.filter(e => e.a <= end && e.b >= w).sort((p,q) => p.a-q.a || q.b-p.b).forEach(e => {
-        const c1 = Math.max(0, (e.a-w)/DAY), c2 = Math.min(6, (e.b-w)/DAY);
+        const c1 = Math.max(0, (e.a-w)/DAY), c2 = Math.min(4, (e.b-w)/DAY);
         let lane = lanes.findIndex(x => x < c1); if (lane < 0) lane = lanes.length;
         lanes[lane] = c2;
-        const b = el('button', 'ev' + (e.a < w ? ' l' : '') + (e.b > end ? ' r' : ''));
+        const b = el('button', 'ev' + (e.a < w - 2*DAY ? ' l' : '') + (e.b > end + 2*DAY ? ' r' : ''));
         b.style.cssText = `grid-column:${c1+1}/${c2+2};grid-row:${lane+2};background:${COLORS[e.color % COLORS.length]}`;
         b.append(el('b', '', e.name), el('small', '', e.kids || 'No kids yet'));
         b.title = `${e.name}: ${e.kids || 'no kids yet'}`;
