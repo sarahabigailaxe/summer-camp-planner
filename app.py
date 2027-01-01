@@ -1,6 +1,7 @@
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
@@ -93,15 +94,44 @@ def date_label(s):
     return f"{a:%b} {a.day} to {b:%b} {b.day}" if a.month != b.month else f"{a:%b} {a.day} to {b.day}"
 
 
+def today():
+    return datetime.now(ZoneInfo("America/New_York")).date()
+
+
+def registration(camp):
+    """(sort key, badge color, text). Open camps first, then by opening date, unposted last."""
+    opens = camp["registration_opens"] and date.fromisoformat(camp["registration_opens"])
+    if camp["registration_open"] or (opens and opens < today()):
+        return (0, opens or date.min), "green", "Registration open now"
+    if not opens:
+        return (2, date.max), "gray", "Registration date not posted"
+    if opens == today():
+        return (1, opens), "green", f"Registration opens today, {opens:%b} {opens.day}"
+    year = f", {opens.year}" if opens.year != today().year else ""
+    return (1, opens), "orange", f"Registration opens {opens:%a, %b} {opens.day}{year}"
+
+
+def registration_badge(camp):
+    _, color, text = registration(camp)
+    return f":{color}-badge[**{text}**]"
+
+
 def camp_facts(camp):
     """The standalone fields that are filled in, as (label, text) pairs."""
-    opens = camp["registration_opens"]
-    if opens:
-        d = date.fromisoformat(opens)
-        opens = f"{d:%a, %b} {d.day}, {d.year}"
-    facts = [("Registration opens", opens), ("Ages", camp["ages"]),
-             ("Hours", camp["hours"]), ("Location", camp["location"])]
+    facts = [("Ages", camp["ages"]), ("Hours", camp["hours"]), ("Location", camp["location"])]
     return [(label, text) for label, text in facts if text]
+
+
+def season_summary(camp_sessions, count=True):
+    """Join back-to-back sessions into one range, allowing for a weekend or Monday holiday."""
+    runs = []
+    for s in camp_sessions:
+        if runs and (s["start"] - runs[-1]["end"]).days <= 4:
+            runs[-1]["end"] = max(runs[-1]["end"], s["end"])
+        else:
+            runs.append({"start": s["start"], "end": s["end"]})
+    n = len(camp_sessions)
+    return ", ".join(date_label(r) for r in runs) + (f" ({n} sessions)" if count and n > 1 else "")
 
 
 def plain(text):
@@ -153,6 +183,8 @@ def camp_form(prefix, camp=None):
         saved = camp and camp["registration_opens"]
         st.session_state[opens_key] = date.fromisoformat(saved) if saved else None
     opens = right.date_input("Registration opens", None, format="MM/DD/YYYY", key=opens_key)
+    already_open = right.checkbox("Registration is already open",
+                                  bool(camp and camp["registration_open"]), key=f"{prefix}_isopen")
     details = st.text_area(
         "Details", camp["details"] if camp else "", max_chars=5000, key=f"{prefix}_details",
         placeholder="Cost, what to bring, anything else worth knowing",
@@ -209,7 +241,8 @@ def camp_form(prefix, camp=None):
 
     record = {"name": name.strip(), "details": details.strip(), "link": url,
               "location": location.strip(), "ages": ages.strip(), "hours": hours.strip(),
-              "registration_opens": opens.isoformat() if opens else None}
+              "registration_opens": opens.isoformat() if opens else None,
+              "registration_open": already_open}
     if camp:
         camp_id = camp["id"]
         store.update("camp_camps", camp_id, record)
@@ -258,6 +291,7 @@ def camp_dialog(camp_id):
             st.rerun(scope="fragment")
         return
 
+    st.markdown(registration_badge(camp))
     if facts := camp_facts(camp):
         st.markdown("  \n".join(f"**{label}:** {plain(text)}" for label, text in facts))
     if camp["details"]:
@@ -331,14 +365,17 @@ with tab_cal:
 with tab_camps:
     if not camps:
         st.info("No camps yet. Use the Add a camp tab to enter the first one.")
-    for cid, camp in camps.items():
+    for cid, camp in sorted(camps.items(), key=lambda item: registration(item[1])[0]):
         with st.container(border=True):
             left, right = st.columns([4, 1], vertical_alignment="center")
-            left.markdown(f"**{plain(camp['name'])}**")
-            if facts := camp_facts(camp):
-                left.caption("  \n".join(f"{label}: {plain(text)}" for label, text in facts))
-            for s in by_camp[cid]:
-                left.text(f"{date_label(s)}: {kid_names(s['id']) or 'no kids yet'}")
+            left.markdown(f"**{plain(camp['name'])}** &nbsp; {registration_badge(camp)}")
+            lines = [season_summary(by_camp[cid])] if by_camp[cid] else []
+            lines += [" · ".join(plain(f"{label}: {text}" if label == "Ages" else text)
+                                 for label, text in camp_facts(camp))]
+            left.markdown("  \n".join(line for line in lines if line))
+            going = {k: season_summary([s for s in by_camp[cid] if k in roster[s["id"]]], False) for k in kids}
+            if names := [f"{plain(kid_label(k))}: {d}" for k, d in going.items() if d]:
+                left.markdown("**Interested:** " + "; ".join(names))
             if right.button("View and add kids", key=f"open_{cid}", width="stretch"):
                 open_camp = cid
 
