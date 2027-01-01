@@ -1,0 +1,11 @@
+[theme]
+base = "light"
+primaryColor = "#0B6E69"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#EEF6F5"
+textColor = "#16302F"
+baseRadius = "medium"
+headingFontSizes = ["2.1rem", "1.5rem", "1.25rem"]
+
+[client]
+toolbarMode = "viewer"
