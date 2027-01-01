@@ -397,16 +397,17 @@ with tab_kids:
                 st.rerun()
     st.caption("Everyone in the group can see these names, so skip last names.")
 
-    if kids and sessions:
-        st.subheader("Who's where, week by week")
+    own = [k for k in kids if kids[k]["parent_id"] == me["id"]]
+    if own and sessions:
+        st.subheader("Your kids, week by week")
         weeks = sorted({
             s["start"] - timedelta(days=s["start"].weekday()) + timedelta(days=7 * i)
             for s in sessions.values()
             for i in range(((s["end"] - s["start"]).days + s["start"].weekday()) // 7 + 1)
         })
         table = {}
-        for kid_id in kids:
-            table[kid_label(kid_id)] = [
+        for kid_id in own:
+            table[kids[kid_id]["name"]] = [
                 ", ".join(dict.fromkeys(
                     camps[s["camp_id"]]["name"] for sid, s in sessions.items()
                     if kid_id in roster[sid] and s["start"] <= w + timedelta(days=6) and s["end"] >= w
