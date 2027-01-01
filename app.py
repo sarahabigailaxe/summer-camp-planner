@@ -302,7 +302,7 @@ def camp_dialog(camp_id):
     st.markdown("**Who's interested?**")
     mine = [k for k in kids if can_manage(k)]
     if not mine:
-        st.info("Add your kids in the Kids tab first, then come back to slot them in.")
+        st.info("Add your kids in the My kids tab first, then come back to slot them in.")
     fresh = defaultdict(set)
     for x in load()["signups"]:
         fresh[x["session_id"]].add(x["kid_id"])
@@ -345,7 +345,7 @@ if msg := st.session_state.pop("toast", None):
     st.toast(msg, icon=":material/check:")
 
 open_camp = None
-tab_cal, tab_camps, tab_kids, tab_add = st.tabs(["Calendar", "All camps", "Kids", "Add a camp"])
+tab_cal, tab_camps, tab_kids, tab_add = st.tabs(["Calendar", "All camps", "My kids", "Add a camp"])
 
 with tab_cal:
     if not camps:
